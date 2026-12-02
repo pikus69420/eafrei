@@ -308,6 +308,12 @@ pub async fn serve(
     hdr.insert(h::CONTENT_TYPE, HeaderValue::from_static(mime));
     hdr.insert(h::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
     hdr.insert(h::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    if mime == "image/svg+xml" {
+        hdr.insert(
+            h::CONTENT_SECURITY_POLICY,
+            HeaderValue::from_static("sandbox"),
+        );
+    }
     if let Some(t) = &tag {
         hdr.insert(h::ETAG, t.clone());
     }

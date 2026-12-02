@@ -11,6 +11,13 @@ RestartSec=3s
 LimitNOFILE=16384
 MemoryHigh=96M
 MemoryMax=112M
+NoNewPrivileges=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
 
 [Install]
 WantedBy=multi-user.target

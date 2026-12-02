@@ -118,6 +118,9 @@ async fn dispatch(
         )
             .into_response();
     }
+    if req.headers().get_all(h::HOST).iter().count() > 1 {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
     let mut res = route(&app, peer, link, req).await;
     let hdr = res.headers_mut();
     hdr.insert(
@@ -143,6 +146,14 @@ async fn dispatch(
     hdr.insert(
         HeaderName::from_static("permissions-policy"),
         HeaderValue::from_static("geolocation=(), microphone=(), camera=()"),
+    );
+    hdr.insert(
+        HeaderName::from_static("x-permitted-cross-domain-policies"),
+        HeaderValue::from_static("none"),
+    );
+    hdr.insert(
+        HeaderName::from_static("origin-agent-cluster"),
+        HeaderValue::from_static("?1"),
     );
     if link.tls {
         hdr.insert(
@@ -191,7 +202,12 @@ async fn route(app: &App, peer: SocketAddr, link: Link, req: Request) -> Respons
             return StatusCode::FORBIDDEN.into_response();
         }
         return match app.reload().await {
-            Ok(()) => (StatusCode::OK, "config reloaded\n").into_response(),
+            Ok(()) => (
+                StatusCode::OK,
+                [(h::CACHE_CONTROL, "no-store")],
+                "config reloaded\n",
+            )
+                .into_response(),
             Err(s) => s.into_response(),
         };
     }

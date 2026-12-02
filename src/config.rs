@@ -190,6 +190,9 @@ fn parse_web(text: &str) -> std::result::Result<(Web, Proxy, Security), String> 
 
 #[cfg(unix)]
 pub fn is_process_alive(pid: u32) -> bool {
+    if pid <= 1 {
+        return false;
+    }
     std::process::Command::new("kill")
         .args(["-0", &pid.to_string()])
         .status()
@@ -202,6 +205,7 @@ pub fn is_process_alive(_pid: u32) -> bool {
 
 #[cfg(unix)]
 pub fn send_hup(pid: u32) -> Result<()> {
+    ensure!(pid > 1, "refusing to signal invalid PID {pid}");
     let status = std::process::Command::new("kill")
         .args(["-HUP", &pid.to_string()])
         .status()
@@ -249,6 +253,7 @@ pub fn find_server_pid() -> Option<u32> {
 }
 
 pub fn save_lang(dir: &Path, lang: &str) -> Result<()> {
+    ensure!(lang == "pl" || lang == "en", "unsupported language");
     let _ = fs::write(dir.join(".lang"), lang);
     let _ = fs::write("config/.lang", lang);
     Ok(())

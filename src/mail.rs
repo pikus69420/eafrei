@@ -44,6 +44,33 @@ pub struct MailStore {
     pub accounts: Vec<Account>,
 }
 
+fn hash_password(name: &str, password: &str) -> String {
+    use std::hash::{BuildHasher, Hasher};
+    let s1 = std::collections::hash_map::RandomState::new()
+        .build_hasher()
+        .finish();
+    let s2 = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let mut salt_hasher = blake3::Hasher::new();
+    salt_hasher.update(&s1.to_le_bytes());
+    salt_hasher.update(&s2.to_le_bytes());
+    salt_hasher.update(&std::process::id().to_le_bytes());
+    salt_hasher.update(name.as_bytes());
+    let salt = salt_hasher.finalize().to_hex();
+    let salt_prefix = &salt[..32];
+    let mut digest = *blake3::hash(format!("{salt_prefix}:{password}").as_bytes()).as_bytes();
+    for _ in 0..4096 {
+        let mut h = blake3::Hasher::new();
+        h.update(salt_prefix.as_bytes());
+        h.update(&digest);
+        digest = *h.finalize().as_bytes();
+    }
+    let hex = blake3::Hash::from_bytes(digest).to_hex();
+    format!("blake3${salt_prefix}${hex}")
+}
+
 fn current_timestamp() -> String {
     let secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -102,7 +129,7 @@ impl MailStore {
 
     pub fn add_or_update(&mut self, name: &str, password: &str, no_reply: bool) {
         let now = current_timestamp();
-        let hashed = format!("blake3:{}", blake3::hash(password.as_bytes()).to_hex());
+        let hashed = hash_password(name, password);
         if let Some(acc) = self.accounts.iter_mut().find(|a| a.name.eq_ignore_ascii_case(name)) {
             acc.password = hashed;
             acc.no_reply = no_reply;
@@ -245,9 +272,21 @@ async fn session(sock: TcpStream, dir: Arc<PathBuf>) -> io::Result<()> {
     let mut hello = false;
     let mut from = None::<String>;
     let mut to = Vec::<String>::new();
+    let mut cmds = 0u16;
+    let mut errs = 0u16;
     w.write_all(b"220 eafrei local SMTP inbox\r\n").await?;
     while line(&mut r, &mut buf).await? {
+        cmds += 1;
+        if cmds > 200 {
+            w.write_all(b"421 Too many commands\r\n").await?;
+            return Ok(());
+        }
         let Ok(cmd) = std::str::from_utf8(&buf[..buf.len() - 2]) else {
+            errs += 1;
+            if errs > 10 {
+                w.write_all(b"421 Too many errors\r\n").await?;
+                return Ok(());
+            }
             w.write_all(b"500 Invalid command\r\n").await?;
             continue;
         };
@@ -322,6 +361,13 @@ async fn session(sock: TcpStream, dir: Arc<PathBuf>) -> io::Result<()> {
         } else {
             b"502 Command not implemented\r\n"
         };
+        if reply.starts_with(b"5") {
+            errs += 1;
+            if errs > 10 {
+                w.write_all(b"421 Too many errors\r\n").await?;
+                return Ok(());
+            }
+        }
         w.write_all(reply).await?;
     }
     Ok(())

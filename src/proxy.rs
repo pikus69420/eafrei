@@ -43,7 +43,19 @@ pub fn clean_client_headers(hdr: &mut HeaderMap) {
         .keys()
         .filter(|k| {
             k.as_str().starts_with("x-forwarded-")
-                || matches!(k.as_str(), "forwarded" | "x-real-ip" | "proxy" | "expect")
+                || matches!(
+                    k.as_str(),
+                    "forwarded"
+                        | "x-real-ip"
+                        | "x-client-ip"
+                        | "true-client-ip"
+                        | "cf-connecting-ip"
+                        | "x-original-url"
+                        | "x-rewrite-url"
+                        | "x-host"
+                        | "proxy"
+                        | "expect"
+                )
         })
         .cloned()
         .collect();
@@ -114,6 +126,9 @@ pub async fn forward(
     }
     let mut headers = std::mem::take(res.headers_mut());
     strip_hop(&mut headers);
+    if headers.get_all(h::CONTENT_LENGTH).iter().count() > 1 {
+        return StatusCode::BAD_GATEWAY.into_response();
+    }
     let body = if head || code == StatusCode::NO_CONTENT || code == StatusCode::NOT_MODIFIED {
         Body::empty()
     } else {

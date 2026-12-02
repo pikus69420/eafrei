@@ -74,12 +74,16 @@ fn is_dos_device(s: &str) -> bool {
     )
 }
 
+fn is_bidi(c: char) -> bool {
+    matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
+}
+
 pub fn public_segment(s: &str) -> bool {
     !s.is_empty()
         && !s.starts_with('.')
         && !s.ends_with(['.', ' ', '~'])
         && !s.contains(['/', '\\', ':', '%', '#', '?'])
-        && !s.chars().any(char::is_control)
+        && !s.chars().any(|c| c.is_control() || is_bidi(c))
         && !is_dos_device(s)
 }
 fn ext(s: &str) -> &str {
@@ -92,7 +96,8 @@ pub fn reserved_script(s: &str) -> bool {
     s.split('/').flat_map(|p| p.split('.').skip(1)).any(|p| {
         [
             "php", "phtml", "phps", "phar", "inc", "php3", "php4", "php5", "php7", "php8",
-            "pht", "phpt", "cgi", "sh", "bash", "env", "htaccess", "htpasswd",
+            "pht", "phpt", "cgi", "sh", "bash", "env", "htaccess", "htpasswd", "pl", "py", "rb",
+            "jsp", "asp", "aspx",
         ]
         .iter()
         .any(|e| p.eq_ignore_ascii_case(e))

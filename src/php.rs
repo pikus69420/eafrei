@@ -86,6 +86,9 @@ async fn run(
     let root = &site.cfg.web.static_dir;
     let filename = root.join(&script[1..]);
     let host = proxy::host(&parts.uri, &parts.headers).unwrap_or("localhost");
+    if host.contains('@') {
+        return Err(StatusCode::BAD_REQUEST);
+    }
     let authority = host
         .parse::<axum::http::uri::Authority>()
         .map_err(|_| StatusCode::BAD_REQUEST)?;
@@ -219,6 +222,9 @@ fn parse_headers(buf: &[u8]) -> Result<(StatusCode, HeaderMap), StatusCode> {
         }
     }
     proxy::strip_hop(&mut hdr);
+    if hdr.get_all(h::CONTENT_LENGTH).iter().count() > 1 {
+        return Err(bad);
+    }
     hdr.remove("x-powered-by");
     hdr.remove(h::SERVER);
     let code = status.unwrap_or(if hdr.contains_key(h::LOCATION) {

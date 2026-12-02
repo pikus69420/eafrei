@@ -167,8 +167,16 @@ fn args() -> Result<Option<Action>> {
             if sub == "email-acc" {
                 let name = args.next().context("missing account name")?;
                 let name = name.to_str().context("invalid account name")?;
-                if name.is_empty() {
-                    bail!("account name cannot be empty");
+                if name.is_empty()
+                    || name.len() > 64
+                    || name.starts_with('.')
+                    || name.ends_with('.')
+                    || name.contains("..")
+                    || !name
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-' | b'+'))
+                {
+                    bail!("invalid account name");
                 }
                 add_email = Some(name.to_string());
             } else {

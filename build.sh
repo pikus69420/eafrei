@@ -104,7 +104,8 @@ if (( build_rpm == 0 && build_deb == 0 && build_zip == 0 && build_tar == 0 )); t
 fi
 
 dist_dir="target/packages"
-mkdir -p "$dist_dir"
+rm -rf -- "$dist_dir"
+mkdir -p -- "$dist_dir"
 built_files=()
 
 version=$(awk -F"[\"']" '
