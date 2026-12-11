@@ -2,7 +2,8 @@
 
 eafrei is configured using three TOML-formatted files located in `/etc/eafrei/` : `web.conf`, `php.conf`, and `mail.conf`.
 
-> **Tip:** You can validate your configuration files before restarting or reloading the server by running `eafrei check`.
+> [!TIP]
+> You can validate your configuration files before restarting or reloading the server by running `eafrei check`.
 
 ---
 
