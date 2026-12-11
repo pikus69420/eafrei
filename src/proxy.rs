@@ -80,6 +80,9 @@ pub async fn forward(
     if req.method() == Method::CONNECT || req.headers().contains_key(h::UPGRADE) {
         return StatusCode::NOT_IMPLEMENTED.into_response();
     }
+    if cfg.upstreams.is_empty() {
+        return StatusCode::BAD_GATEWAY.into_response();
+    }
     let i = counter.fetch_add(1, Ordering::Relaxed) % cfg.upstreams.len();
     let (mut parts, body) = req.into_parts();
     let path = parts.uri.path_and_query().map_or("/", |p| p.as_str());
