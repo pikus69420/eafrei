@@ -87,8 +87,11 @@ pub async fn forward(
         return StatusCode::BAD_REQUEST.into_response();
     }
     let url = format!("{}{path}", cfg.upstreams[i]);
-    let original_host =
-        host(&parts.uri, &parts.headers).and_then(|s| HeaderValue::from_str(s).ok());
+    let original_host = host(&parts.uri, &parts.headers)
+        .filter(|s| {
+            !s.contains(['@', '/', '\\']) && s.parse::<axum::http::uri::Authority>().is_ok()
+        })
+        .and_then(|s| HeaderValue::from_str(s).ok());
     clean_client_headers(&mut parts.headers);
     parts.headers.remove(h::HOST);
     if let Some(v) = original_host {

@@ -91,6 +91,11 @@ fn extract_username(recipient: &str) -> String {
 impl MailStore {
     pub fn load_from_dir(dir: &Path) -> Self {
         let path = dir.join("accounts.json");
+        if let Ok(meta) = std::fs::metadata(&path) {
+            if meta.len() > 16 * 1024 * 1024 {
+                return Self::default();
+            }
+        }
         if let Ok(data) = std::fs::read_to_string(&path) {
             if let Ok(store) = serde_json::from_str::<Self>(&data) {
                 return store;
@@ -171,7 +176,11 @@ impl MailStore {
             }
         }
         if !matched {
-            let default_name = to.first().map(|r| extract_username(r)).unwrap_or_else(|| "inbox".to_string());
+            let default_name = to
+                .first()
+                .map(|r| extract_username(r))
+                .filter(|u| !u.is_empty())
+                .unwrap_or_else(|| "inbox".to_string());
             if let Some(acc) = self.accounts.iter_mut().find(|a| a.name.eq_ignore_ascii_case(&default_name)) {
                 acc.messages.push(msg);
                 if acc.messages.len() > MAX_MESSAGES {
@@ -336,12 +345,18 @@ async fn session(sock: TcpStream, dir: Arc<PathBuf>) -> io::Result<()> {
                 w.write_all(b"354 End with a dot on its own line\r\n")
                     .await?;
                 let mut data = Vec::new();
+                let mut lines = 0u32;
                 loop {
                     if !line(&mut r, &mut buf).await? {
                         return Ok(());
                     }
                     if buf == b".\r\n" {
                         break;
+                    }
+                    lines += 1;
+                    if lines > 16384 {
+                        w.write_all(b"552 Too many lines\r\n").await?;
+                        return Ok(());
                     }
                     let text = buf.strip_prefix(b".").unwrap_or(&buf);
                     if data.len() + text.len() > MAX {

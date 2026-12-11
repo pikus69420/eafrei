@@ -75,7 +75,15 @@ impl Rules {
         Ok(r)
     }
     pub fn denied(&self, ip: IpAddr, path: &str) -> bool {
-        self.all || self.ips.contains(&ip) || self.paths.contains(path)
+        self.all
+            || self.ips.contains(&ip)
+            || self.paths.iter().any(|p| {
+                path == p
+                    || (p == "/" && path.starts_with('/'))
+                    || (p != "/"
+                        && path.starts_with(p.as_str())
+                        && path.as_bytes().get(p.len()) == Some(&b'/'))
+            })
     }
     pub fn redirect(&self, path: &str) -> Option<&HeaderValue> {
         self.redirects.get(path)
@@ -89,6 +97,8 @@ mod tests {
         let r = Rules::parse("deny from 127.0.0.1\nredirect /a /b\ndeny from /local\n").unwrap();
         assert!(r.denied("127.0.0.1".parse().unwrap(), "/"));
         assert!(r.denied("::1".parse().unwrap(), "/local"));
+        assert!(r.denied("::1".parse().unwrap(), "/local/secret"));
+        assert!(!r.denied("::1".parse().unwrap(), "/localhost"));
         assert_eq!(r.redirect("/a").unwrap(), "/b");
         assert!(Rules::parse("deny frm x").is_err());
     }

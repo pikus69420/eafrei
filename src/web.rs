@@ -60,6 +60,7 @@ pub struct App {
     live: ArcSwap<Snapshot>,
     path: PathBuf,
     limiter: Limiter,
+    admin_limiter: Limiter,
     rr: AtomicUsize,
     client: reqwest::Client,
     reload: Mutex<()>,
@@ -70,6 +71,7 @@ impl App {
             live: ArcSwap::from_pointee(site),
             path,
             limiter: Limiter::default(),
+            admin_limiter: Limiter::default(),
             rr: AtomicUsize::new(0),
             client: reqwest::Client::builder()
                 .no_proxy()
@@ -121,6 +123,14 @@ async fn dispatch(
     if req.headers().get_all(h::HOST).iter().count() > 1 {
         return StatusCode::BAD_REQUEST.into_response();
     }
+    if let Some(h) = req.headers().get(h::HOST) {
+        let Ok(s) = h.to_str() else {
+            return StatusCode::BAD_REQUEST.into_response();
+        };
+        if s.contains('@') || s.parse::<axum::http::uri::Authority>().is_err() {
+            return StatusCode::BAD_REQUEST.into_response();
+        }
+    }
     let mut res = route(&app, peer, link, req).await;
     let hdr = res.headers_mut();
     hdr.insert(
@@ -155,6 +165,10 @@ async fn dispatch(
         HeaderName::from_static("origin-agent-cluster"),
         HeaderValue::from_static("?1"),
     );
+    hdr.insert(
+        HeaderName::from_static("cross-origin-resource-policy"),
+        HeaderValue::from_static("same-site"),
+    );
     if link.tls {
         hdr.insert(
             h::STRICT_TRANSPORT_SECURITY,
@@ -186,6 +200,9 @@ async fn route(app: &App, peer: SocketAddr, link: Link, req: Request) -> Respons
             .into_response();
     }
     if path == "/admin/reload" {
+        if !app.admin_limiter.allows(peer.ip(), 5, Instant::now()) {
+            return (StatusCode::TOO_MANY_REQUESTS, [(h::RETRY_AFTER, "60")]).into_response();
+        }
         let token = &site.cfg.security.reload_token;
         if token.is_empty() {
             return StatusCode::NOT_FOUND.into_response();

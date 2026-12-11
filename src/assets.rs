@@ -263,6 +263,7 @@ fn matches_etag(headers: &HeaderMap, tag: Option<&HeaderValue>) -> bool {
         .iter()
         .filter_map(|v| v.to_str().ok())
         .flat_map(|v| v.split(','))
+        .take(32)
         .map(str::trim)
         .any(|v| v == "*" || Some(weak(v)) == tag)
 }
