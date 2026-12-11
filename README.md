@@ -1,6 +1,6 @@
 # eafrei
 
-Web server built in Rust with .htaccess support and SMTP server
+Web server built in Rust with .htaccess support and SMTP server\
 ![Static Badge](https://img.shields.io/badge/current_version-1.0.3-blue) ![Static Badge](https://img.shields.io/badge/pure-Rust-orange?logo=rust)
 
 ## Compiling
