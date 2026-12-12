@@ -146,8 +146,8 @@ if (( build_tar )); then
     cargo build --release --locked --bin eafrei --target "$target"
     stage=$(mktemp -d -- "target/.eafrei-tar.XXXXXXXX")
     pkg="$stage/$name"
-    mkdir -p -- "$pkg/bin" "$pkg/config" "$pkg/public" "$pkg/certs" "$pkg/var/mail"
-    install -m 0755 -- "$bin" "$pkg/bin/eafrei"
+    mkdir -p -- "$pkg" "$pkg/config" "$pkg/public" "$pkg/certs" "$pkg/var/mail"
+    install -m 0755 -- "$bin" "$pkg/eafrei"
     install -m 0644 -- config/mail.conf "$pkg/config/mail.conf"
     install -m 0644 -- config/php.conf "$pkg/config/php.conf"
     install -m 0644 -- config/web.conf "$pkg/config/web.conf"
@@ -169,8 +169,8 @@ if (( build_zip )); then
     cargo build --release --locked --bin eafrei --target "$target"
     stage=$(mktemp -d -- "target/.eafrei-zip.XXXXXXXX")
     pkg="$stage/$name"
-    mkdir -p -- "$pkg/bin" "$pkg/config" "$pkg/public" "$pkg/certs" "$pkg/var/mail"
-    install -m 0755 -- "$bin" "$pkg/bin/eafrei.exe"
+    mkdir -p -- "$pkg" "$pkg/config" "$pkg/public" "$pkg/certs" "$pkg/var/mail"
+    install -m 0755 -- "$bin" "$pkg/eafrei.exe"
     install -m 0644 -- config/mail.conf "$pkg/config/mail.conf"
     install -m 0644 -- config/php.conf "$pkg/config/php.conf"
     install -m 0644 -- config/web.conf "$pkg/config/web.conf"
