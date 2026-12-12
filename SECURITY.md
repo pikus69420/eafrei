@@ -10,8 +10,8 @@ Report vulnerabilities only to eafrei@proton.me or by using built-in GitHub tool
 
 | Version         | Support                      |
 | --------------- | ---------------------------- |
-| 1.0.3           | Yes                          |
-| 1.0.2 and older | No (reports will be ignored) |
+| 1.0.4           | Yes                          |
+| 1.0.3 and older | No (reports will be ignored) |
 
 ## 3.  How to write a report?
 
