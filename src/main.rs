@@ -273,14 +273,38 @@ mod pid_file_tests {
         assert_eq!(path, fallback);
         assert_eq!(fs::read_to_string(path).expect("fallback PID file should exist"), "1234");
     }
+
+    #[test]
+    fn falls_back_to_tmp_when_run_pid_path_is_missing() {
+        let directory = tempfile::tempdir().expect("temporary directory should be available");
+        let fallback = directory.path().join("eafrei.pid");
+        let path = write_pid_file_with(
+            Path::new("/run/eafrei.pid"),
+            &fallback,
+            "1234",
+            |path, contents| {
+                if path == Path::new("/run/eafrei.pid") {
+                    Err(std::io::Error::from(std::io::ErrorKind::NotFound))
+                } else {
+                    fs::write(path, contents)
+                }
+            },
+        )
+        .expect("a missing /run path should use the fallback");
+
+        assert_eq!(path, fallback);
+        assert_eq!(fs::read_to_string(path).expect("fallback PID file should exist"), "1234");
+    }
 }
 
+#[cfg(unix)]
 fn write_pid_file(run_pid: &Path, fallback_pid: &Path, pid: &str) -> std::io::Result<PathBuf> {
     write_pid_file_with(run_pid, fallback_pid, pid, |path, contents| {
         fs::write(path, contents)
     })
 }
 
+#[cfg(unix)]
 fn write_pid_file_with<F>(
     run_pid: &Path,
     fallback_pid: &Path,
@@ -292,7 +316,12 @@ where
 {
     match write(run_pid, pid) {
         Ok(()) => Ok(run_pid.to_path_buf()),
-        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+        Err(error)
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::NotFound
+            ) =>
+        {
             write(fallback_pid, pid)?;
             Ok(fallback_pid.to_path_buf())
         }
@@ -436,13 +465,21 @@ async fn serve(path: PathBuf) -> Result<()> {
                 path
             } else {
                 let fallback_pid = env::temp_dir().join("eafrei.pid");
-                prepare_pid_path(Path::new("/run/eafrei.pid"));
                 prepare_pid_path(&fallback_pid);
-                write_pid_file(
-                    Path::new("/run/eafrei.pid"),
-                    &fallback_pid,
-                    &pid_contents,
-                )?
+                #[cfg(unix)]
+                {
+                    prepare_pid_path(Path::new("/run/eafrei.pid"));
+                    write_pid_file(
+                        Path::new("/run/eafrei.pid"),
+                        &fallback_pid,
+                        &pid_contents,
+                    )?
+                }
+                #[cfg(not(unix))]
+                {
+                    fs::write(&fallback_pid, &pid_contents)?;
+                    fallback_pid
+                }
             };
             #[cfg(unix)]
             {
