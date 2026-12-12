@@ -34,6 +34,8 @@ Controls HTTP/HTTPS listeners, static file caching, `.htaccess` rules, reverse p
 |---|---|---|---|---|
 |**`upstreams`**|Array of Strings|`[]` (example: `["http://127.0.0.1:3000"]`)|Clean `http://` or `https://` origins only|Backend URLs balanced via lock-free Round-Robin. Credentials, paths, queries, and fragments are rejected.|
 |**`timeout_secs`**|Integer|`30`|`1..=3600` seconds|Maximum time to wait for an upstream response before returning `504 Gateway Timeout`.|
+|**`health_check_path`**|String|`""`|Empty to disable, otherwise an absolute path beginning with `/` and without query or fragment|Optional endpoint checked with HTTP GET on each upstream. Only 2xx responses mark a backend healthy.|
+|**`health_check_interval_secs`**|Integer|`10`|`1..=3600` seconds|Interval between background upstream health checks.|
 
 `[security]`
 

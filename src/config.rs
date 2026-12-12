@@ -85,12 +85,16 @@ impl Php {
 pub struct Proxy {
     pub upstreams: Vec<String>,
     pub timeout_secs: u64,
+    pub health_check_path: String,
+    pub health_check_interval_secs: u64,
 }
 impl Default for Proxy {
     fn default() -> Self {
         Self {
             upstreams: vec![],
             timeout_secs: 30,
+            health_check_path: String::new(),
+            health_check_interval_secs: 10,
         }
     }
 }
@@ -348,7 +352,8 @@ impl Config {
         );
         ensure!(
             (1..=600).contains(&c.php.timeout_secs)
-                && (1..=3600).contains(&c.load_balancer.timeout_secs),
+                && (1..=3600).contains(&c.load_balancer.timeout_secs)
+                && (1..=3600).contains(&c.load_balancer.health_check_interval_secs),
             "invalid backend timeout"
         );
         ensure!(
@@ -389,6 +394,7 @@ impl Config {
             !c.web.enable_load_balancer || !c.load_balancer.upstreams.is_empty(),
             "load balancing needs at least one upstream"
         );
+        ensure!(c.load_balancer.health_check_path.is_empty() || (c.load_balancer.health_check_path.starts_with('/') && !c.load_balancer.health_check_path.contains(['?', '#'])), "health_check_path must be an absolute path without query or fragment");
         if c.mail.enabled && (!c.mail.bind.is_loopback() || c.mail.port == 0) {
             bail!("the unauthenticated SMTP inbox must use a loopback IP and a nonzero port");
         }
@@ -482,6 +488,14 @@ impl Config {
                     }
                     if !(1..=3600).contains(&load_balancer.timeout_secs) {
                         web_errors.push("invalid backend timeout".into());
+                    }
+                    if !(1..=3600).contains(&load_balancer.health_check_interval_secs) {
+                        web_errors.push("invalid health check interval".into());
+                    }
+                    if !load_balancer.health_check_path.is_empty()
+                        && (!load_balancer.health_check_path.starts_with('/')
+                            || load_balancer.health_check_path.contains(['?', '#'])) {
+                        web_errors.push("health_check_path must be an absolute path without query or fragment".into());
                     }
                     for origin in &load_balancer.upstreams {
                         match reqwest::Url::parse(origin) {

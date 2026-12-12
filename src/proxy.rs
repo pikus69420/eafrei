@@ -8,7 +8,7 @@ use axum::{
 use http_body::Body as _;
 use std::{
     net::SocketAddr,
-    sync::atomic::{AtomicUsize, Ordering},
+    sync::{atomic::{AtomicBool, AtomicUsize, Ordering}, Arc},
     time::Duration,
 };
 
@@ -76,6 +76,7 @@ pub async fn forward(
     peer: SocketAddr,
     link: Link,
     req: Request,
+    health: &Arc<Vec<AtomicBool>>,
 ) -> Response {
     if req.method() == Method::CONNECT || req.headers().contains_key(h::UPGRADE) {
         return StatusCode::NOT_IMPLEMENTED.into_response();
@@ -83,7 +84,11 @@ pub async fn forward(
     if cfg.upstreams.is_empty() {
         return StatusCode::BAD_GATEWAY.into_response();
     }
-    let i = counter.fetch_add(1, Ordering::Relaxed) % cfg.upstreams.len();
+    let start = counter.fetch_add(1, Ordering::Relaxed) % cfg.upstreams.len();
+    let Some(i) = (0..cfg.upstreams.len()).map(|offset| (start + offset) % cfg.upstreams.len())
+        .find(|&index| health.get(index).is_none_or(|state| state.load(Ordering::Relaxed))) else {
+        return StatusCode::BAD_GATEWAY.into_response();
+    };
     let (mut parts, body) = req.into_parts();
     let path = parts.uri.path_and_query().map_or("/", |p| p.as_str());
     if !path.starts_with('/') {

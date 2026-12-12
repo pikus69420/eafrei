@@ -20,11 +20,12 @@ use std::io::Write;
 use std::{
     net::SocketAddr,
     path::{Path, PathBuf},
-    sync::{atomic::AtomicUsize, Arc},
+    sync::{atomic::{AtomicBool, AtomicUsize}, Arc, Weak},
     time::{Duration, Instant},
 };
 use subtle::ConstantTimeEq;
 use tokio::sync::{Mutex, Semaphore};
+use tokio_util::sync::CancellationToken;
 
 #[derive(Clone, Copy)]
 pub struct Link {
@@ -45,6 +46,8 @@ pub struct Snapshot {
     pub catalog: Catalog,
     rules: Rules,
     pub php_slots: Arc<Semaphore>,
+    pub upstream_health: Arc<Vec<AtomicBool>>,
+    health_cancel: CancellationToken,
 }
 impl Snapshot {
     pub fn load(path: &Path) -> Result<Self> {
@@ -52,13 +55,48 @@ impl Snapshot {
         let catalog = Catalog::build(&cfg).context("index document root")?;
         let rules = Rules::load(&catalog.root, cfg.web.enable_htaccess)?;
         let php_slots = Arc::new(Semaphore::new(cfg.php.max_concurrency));
+        let upstream_health = Arc::new((0..cfg.load_balancer.upstreams.len()).map(|_| AtomicBool::new(true)).collect());
         Ok(Self {
             cfg,
             catalog,
             rules,
             php_slots,
+            upstream_health,
+            health_cancel: CancellationToken::new(),
         })
     }
+}
+impl Drop for Snapshot {
+    fn drop(&mut self) { self.health_cancel.cancel(); }
+}
+fn start_health_checks(client: reqwest::Client, snapshot: Arc<Snapshot>) {
+    let cfg = &snapshot.cfg.load_balancer;
+    if !snapshot.cfg.web.enable_load_balancer || cfg.health_check_path.is_empty() {
+        return;
+    }
+    let weak: Weak<Snapshot> = Arc::downgrade(&snapshot);
+    let cancel = snapshot.health_cancel.clone();
+    let path = cfg.health_check_path.clone();
+    let interval = Duration::from_secs(cfg.health_check_interval_secs);
+    let timeout = Duration::from_secs(cfg.timeout_secs);
+    tokio::spawn(async move {
+        let mut ticker = tokio::time::interval(interval);
+        ticker.tick().await;
+        loop {
+            tokio::select! { _ = cancel.cancelled() => break, _ = ticker.tick() => {} }
+            let Some(snapshot) = weak.upgrade() else { break };
+            for (index, origin) in snapshot.cfg.load_balancer.upstreams.iter().enumerate() {
+                let url = format!("{}{}", origin, path);
+                let healthy = tokio::select! {
+                    _ = cancel.cancelled() => return,
+                    result = client.get(url).timeout(timeout).send() => result.is_ok_and(|r| r.status().is_success()),
+                };
+                if let Some(state) = snapshot.upstream_health.get(index) {
+                    state.store(healthy, std::sync::atomic::Ordering::Relaxed);
+                }
+            }
+        }
+    });
 }
 pub struct App {
     live: ArcSwap<Snapshot>,
@@ -69,9 +107,14 @@ pub struct App {
     client: reqwest::Client,
     reload: Mutex<()>,
 }
+impl Drop for App {
+    fn drop(&mut self) {
+        self.live.load().health_cancel.cancel();
+    }
+}
 impl App {
     pub fn new(path: PathBuf, site: Snapshot) -> Result<Arc<Self>> {
-        Ok(Arc::new(Self {
+        let app = Arc::new(Self {
             live: ArcSwap::from_pointee(site),
             path,
             limiter: Limiter::default(),
@@ -85,7 +128,9 @@ impl App {
                 .connect_timeout(Duration::from_secs(5))
                 .build()?,
             reload: Mutex::new(()),
-        }))
+        });
+        start_health_checks(app.client.clone(), app.live.load_full());
+        Ok(app)
     }
     pub fn router(self: &Arc<Self>, link: Link) -> Router {
         Router::new()
@@ -107,11 +152,30 @@ impl App {
             eprintln!("reload rejected: listener/TLS/mail settings require a restart");
             return Err(StatusCode::CONFLICT);
         }
+        self.live.load().health_cancel.cancel();
         self.live.store(Arc::new(next));
+        start_health_checks(self.client.clone(), self.live.load_full());
         Ok(())
     }
 }
 async fn dispatch(
+    State(app): State<Arc<App>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    Extension(link): Extension<Link>,
+    req: Request,
+) -> Response {
+    let started = Instant::now();
+    let method = req.method().to_string();
+    let path = req.uri().path().to_string();
+    let response = dispatch_inner(State(app), ConnectInfo(peer), Extension(link), req).await;
+    let status = response.status();
+    let line = format!("{} \"{} {}\" {} {}ms", peer.ip(), method, path, status.as_u16(), started.elapsed().as_millis());
+    if status.is_client_error() || status.is_server_error() { eprintln!("[ERROR] {line}"); }
+    else { println!("[ACCESS] {line}"); }
+    response
+}
+
+async fn dispatch_inner(
     State(app): State<Arc<App>>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     Extension(link): Extension<Link>,
@@ -394,6 +458,7 @@ async fn route(app: &App, peer: SocketAddr, link: Link, req: Request) -> Respons
                 peer,
                 link,
                 req,
+                &site.upstream_health,
             )
             .await
         }
