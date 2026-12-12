@@ -114,10 +114,8 @@ version=$(awk -F"[\"']" '
 ' Cargo.toml)
 
 if (( build_rpm || build_deb )); then
-    if [[ ! -f "target/release/eafrei" ]]; then
-        printf '\n%s eafrei (release)\n' "$txt_building"
-        cargo build --release
-    fi
+    printf '\n%s eafrei (release)\n' "$txt_building"
+    cargo build --release
 fi
 
 if (( build_rpm )); then
@@ -145,13 +143,11 @@ if (( build_tar )); then
     target="x86_64-unknown-linux-gnu"
     name="eafrei-$version-$target"
     bin="target/$target/release/eafrei"
-    if [[ ! -f "$bin" ]]; then
-        cargo build --release --locked --bin eafrei --target "$target"
-    fi
+    cargo build --release --locked --bin eafrei --target "$target"
     stage=$(mktemp -d -- "target/.eafrei-tar.XXXXXXXX")
     pkg="$stage/$name"
-    mkdir -p -- "$pkg/config" "$pkg/public" "$pkg/certs"
-    install -m 0755 -- "$bin" "$pkg/eafrei"
+    mkdir -p -- "$pkg/bin" "$pkg/config" "$pkg/public" "$pkg/certs" "$pkg/var/mail"
+    install -m 0755 -- "$bin" "$pkg/bin/eafrei"
     install -m 0644 -- config/mail.conf "$pkg/config/mail.conf"
     install -m 0644 -- config/php.conf "$pkg/config/php.conf"
     install -m 0644 -- config/web.conf "$pkg/config/web.conf"
@@ -170,13 +166,11 @@ if (( build_zip )); then
     target="x86_64-pc-windows-gnu"
     name="eafrei-$version-$target"
     bin="target/$target/release/eafrei.exe"
-    if [[ ! -f "$bin" ]]; then
-        cargo build --release --locked --bin eafrei --target "$target"
-    fi
+    cargo build --release --locked --bin eafrei --target "$target"
     stage=$(mktemp -d -- "target/.eafrei-zip.XXXXXXXX")
     pkg="$stage/$name"
-    mkdir -p -- "$pkg/config" "$pkg/public" "$pkg/certs"
-    install -m 0755 -- "$bin" "$pkg/eafrei.exe"
+    mkdir -p -- "$pkg/bin" "$pkg/config" "$pkg/public" "$pkg/certs" "$pkg/var/mail"
+    install -m 0755 -- "$bin" "$pkg/bin/eafrei.exe"
     install -m 0644 -- config/mail.conf "$pkg/config/mail.conf"
     install -m 0644 -- config/php.conf "$pkg/config/php.conf"
     install -m 0644 -- config/web.conf "$pkg/config/web.conf"
