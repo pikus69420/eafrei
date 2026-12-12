@@ -232,7 +232,14 @@ pub fn find_server_pid() -> Option<u32> {
             true
         }
     };
-    if let Ok(content) = fs::read_to_string("/tmp/eafrei.pid") {
+    let pid_path = if let Some(dir) = std::env::var_os("RUNTIME_DIRECTORY") {
+        std::path::PathBuf::from(dir).join("eafrei.pid")
+    } else if std::path::Path::new("/run/eafrei.pid").exists() {
+        std::path::PathBuf::from("/run/eafrei.pid")
+    } else {
+        std::path::PathBuf::from("/tmp/eafrei.pid")
+    };
+    if let Ok(content) = fs::read_to_string(pid_path) {
         if let Ok(pid) = content.trim().parse::<u32>() {
             if pid != std::process::id() && is_process_alive(pid) && is_eafrei(pid) {
                 return Some(pid);

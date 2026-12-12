@@ -245,33 +245,72 @@ async fn shutdown_signal() -> Result<()> {
     Ok(())
 }
 
-struct PidFileGuard;
-fn pid_file() -> PathBuf {
-    if let Some(dir) = env::var_os("RUNTIME_DIRECTORY") {
-        return PathBuf::from(dir).join("eafrei.pid");
+struct PidFileGuard(PathBuf);
+
+#[cfg(all(test, target_os = "linux"))]
+mod pid_file_tests {
+    use super::write_pid_file_with;
+    use std::{fs, path::Path};
+
+    #[test]
+    fn falls_back_to_tmp_when_run_directory_is_not_writable() {
+        let directory = tempfile::tempdir().expect("temporary directory should be available");
+        let fallback = directory.path().join("eafrei.pid");
+        let path = write_pid_file_with(
+            Path::new("/run/eafrei.pid"),
+            &fallback,
+            "1234",
+            |path, contents| {
+                if path == Path::new("/run/eafrei.pid") {
+                    Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied))
+                } else {
+                    fs::write(path, contents)
+                }
+            },
+        )
+        .expect("permission denied in /run should use the fallback");
+
+        assert_eq!(path, fallback);
+        assert_eq!(fs::read_to_string(path).expect("fallback PID file should exist"), "1234");
     }
-    let run_dir = Path::new("/run");
-    if fs::metadata(run_dir).is_ok_and(|meta| {
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let mode = meta.permissions().mode();
-            mode & 0o222 != 0
+}
+
+fn write_pid_file(run_pid: &Path, fallback_pid: &Path, pid: &str) -> std::io::Result<PathBuf> {
+    write_pid_file_with(run_pid, fallback_pid, pid, |path, contents| {
+        fs::write(path, contents)
+    })
+}
+
+fn write_pid_file_with<F>(
+    run_pid: &Path,
+    fallback_pid: &Path,
+    pid: &str,
+    mut write: F,
+) -> std::io::Result<PathBuf>
+where
+    F: FnMut(&Path, &str) -> std::io::Result<()>,
+{
+    match write(run_pid, pid) {
+        Ok(()) => Ok(run_pid.to_path_buf()),
+        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+            write(fallback_pid, pid)?;
+            Ok(fallback_pid.to_path_buf())
         }
-        #[cfg(not(unix))]
-        {
-            true
+        Err(error) => Err(error),
+    }
+}
+
+fn prepare_pid_path(path: &Path) {
+    if let Ok(meta) = fs::symlink_metadata(path) {
+        if meta.file_type().is_symlink() {
+            let _ = fs::remove_file(path);
         }
-    }) {
-        PathBuf::from("/run/eafrei.pid")
-    } else {
-        PathBuf::from("/tmp/eafrei.pid")
     }
 }
 
 impl Drop for PidFileGuard {
     fn drop(&mut self) {
-        let _ = fs::remove_file(pid_file());
+        let _ = fs::remove_file(&self.0);
     }
 }
 
@@ -389,19 +428,27 @@ async fn serve(path: PathBuf) -> Result<()> {
             };
             #[cfg(unix)]
             on_hup(app.clone())?;
-            let pid_path = pid_file();
-            if let Ok(meta) = fs::symlink_metadata(&pid_path) {
-                if meta.file_type().is_symlink() {
-                    let _ = fs::remove_file(&pid_path);
-                }
-            }
-            fs::write(&pid_path, std::process::id().to_string())?;
+            let pid_contents = std::process::id().to_string();
+            let pid_path = if let Some(dir) = env::var_os("RUNTIME_DIRECTORY") {
+                let path = PathBuf::from(dir).join("eafrei.pid");
+                prepare_pid_path(&path);
+                fs::write(&path, &pid_contents)?;
+                path
+            } else {
+                prepare_pid_path(Path::new("/run/eafrei.pid"));
+                prepare_pid_path(Path::new("/tmp/eafrei.pid"));
+                write_pid_file(
+                    Path::new("/run/eafrei.pid"),
+                    Path::new("/tmp/eafrei.pid"),
+                    &pid_contents,
+                )?
+            };
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt;
                 let _ = fs::set_permissions(&pid_path, fs::Permissions::from_mode(0o600));
             }
-            let _pid_guard = PidFileGuard;
+            let _pid_guard = PidFileGuard(pid_path);
             let mut jobs = JoinSet::<Result<()>>::new();
             let mut handles = Vec::new();
             let (stop, rx) = watch::channel(false);

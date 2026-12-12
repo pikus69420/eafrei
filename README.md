@@ -5,6 +5,8 @@ Web server built in Rust with .htaccess support and SMTP server\
 
 ## Compiling
 
+Rust >= 1.88 is required.
+
 With script (only Linux, able to compile Windows and Linux):
 
 ```bash
