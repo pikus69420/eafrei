@@ -206,7 +206,43 @@ async fn dispatch_inner(
             return StatusCode::BAD_REQUEST.into_response();
         }
     }
+    let method = req.method().clone();
     let mut res = route(&app, peer, link, req).await;
+    if (res.status().is_client_error() || res.status().is_server_error())
+        && method != Method::HEAD
+        && res.body().size_hint().exact() == Some(0)
+    {
+        let site = app.live.load_full();
+        let code = res.status().as_u16().to_string();
+        let message = res.status().canonical_reason().unwrap_or("Error");
+        let custom = if site.cfg.web.error_page.is_empty() {
+            None
+        } else {
+            let configured = &site.cfg.web.error_page;
+            let path = if configured.starts_with('/') {
+                configured.clone()
+            } else {
+                format!("/{configured}")
+            };
+            match site.catalog.lookup(&path) {
+                Found::File(_, Asset::Memory { data, .. }) => {
+                    std::str::from_utf8(data).ok().map(str::to_owned)
+                }
+                _ => None,
+            }
+        };
+        let html = custom.map_or_else(
+            || default_error_html(&code, message),
+            |template| template.replace("{{code}}", &code).replace("{{message}}", message),
+        );
+        let length = html.len().to_string();
+        *res.body_mut() = Body::from(html);
+        let headers = res.headers_mut();
+        headers.insert(h::CONTENT_TYPE, HeaderValue::from_static("text/html; charset=utf-8"));
+        if let Ok(length) = HeaderValue::from_str(&length) {
+            headers.insert(h::CONTENT_LENGTH, length);
+        }
+    }
     if accepts_gzip && app.live.load().cfg.web.enable_compression {
         compress_response(&mut res).await;
     }
@@ -253,6 +289,10 @@ async fn dispatch_inner(
     res
 }
 
+fn default_error_html(code: &str, message: &str) -> String {
+    format!("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n\t<meta charset=\"UTF-8\">\n\t<title>eafrei</title>\n</head>\n<body>\n\t<h1 style=\"text-align: left;\"><span style=\"color: red;\">{code}</span></h1>\n\t<h2 style=\"text-align: left;\">{message}</h2>\n\t<h3 style=\"text-align: left;\">If you're a visitor, please contact the website administrator.</h3>\n\t<h3 style=\"text-align: left;\">If you're an administrator, take action immediately.</h3>\n\t<p style=\"text-align: left;\">eafrei</p>\n</body>\n</html>")
+}
+
 fn accepts_gzip_encoding(encoding: &str) -> bool {
     let mut parts = encoding.trim().split(';');
     if !parts
@@ -277,7 +317,9 @@ async fn compress_response(res: &mut Response) {
     const MIN_SIZE: u64 = 256;
     const MAX_SIZE: u64 = 1_048_576;
 
-    if res.status() != StatusCode::OK || res.headers().contains_key(h::CONTENT_ENCODING) {
+    if !(res.status() == StatusCode::OK || res.status().is_client_error() || res.status().is_server_error())
+        || res.headers().contains_key(h::CONTENT_ENCODING)
+    {
         return;
     }
     let Some(content_type) = res
@@ -374,6 +416,22 @@ mod compression_tests {
             .read_to_string(&mut decoded)
             .expect("valid gzip stream");
         assert_eq!(decoded, original);
+    }
+}
+
+#[cfg(test)]
+mod error_html_tests {
+    use super::*;
+
+    #[test]
+    fn default_error_html_renders_status_and_message() {
+        let expected = "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n\t<meta charset=\"UTF-8\">\n\t<title>eafrei</title>\n</head>\n<body>\n\t<h1 style=\"text-align: left;\"><span style=\"color: red;\">502</span></h1>\n\t<h2 style=\"text-align: left;\">Bad Gateway</h2>\n\t<h3 style=\"text-align: left;\">If you're a visitor, please contact the website administrator.</h3>\n\t<h3 style=\"text-align: left;\">If you're an administrator, take action immediately.</h3>\n\t<p style=\"text-align: left;\">eafrei</p>\n</body>\n</html>";
+        assert_eq!(default_error_html("502", "Bad Gateway"), expected);
+
+        let expected_not_found = expected
+            .replace("502", "404")
+            .replace("Bad Gateway", "Not Found");
+        assert_eq!(default_error_html("404", "Not Found"), expected_not_found);
     }
 }
 async fn route(app: &App, peer: SocketAddr, link: Link, req: Request) -> Response {
