@@ -8,11 +8,15 @@ use crate::{
 use anyhow::{Context, Result};
 use arc_swap::ArcSwap;
 use axum::{
+    body::{to_bytes, Body},
     extract::{ConnectInfo, Request, State},
     http::{header as h, HeaderName, HeaderValue, Method, StatusCode},
     response::{IntoResponse, Response},
     Extension, Router,
 };
+use flate2::{write::GzEncoder, Compression};
+use http_body::Body as HttpBody;
+use std::io::Write;
 use std::{
     net::SocketAddr,
     path::{Path, PathBuf},
@@ -113,6 +117,13 @@ async fn dispatch(
     Extension(link): Extension<Link>,
     req: Request,
 ) -> Response {
+    let accepts_gzip = req
+        .headers()
+        .get_all(h::ACCEPT_ENCODING)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(','))
+        .any(accepts_gzip_encoding);
     if req.method() == Method::TRACE || req.method().as_str().eq_ignore_ascii_case("TRACK") {
         return (
             StatusCode::METHOD_NOT_ALLOWED,
@@ -132,15 +143,15 @@ async fn dispatch(
         }
     }
     let mut res = route(&app, peer, link, req).await;
+    if accepts_gzip && app.live.load().cfg.web.enable_compression {
+        compress_response(&mut res).await;
+    }
     let hdr = res.headers_mut();
     hdr.insert(
         h::X_CONTENT_TYPE_OPTIONS,
         HeaderValue::from_static("nosniff"),
     );
-    hdr.insert(
-        h::X_FRAME_OPTIONS,
-        HeaderValue::from_static("SAMEORIGIN"),
-    );
+    hdr.insert(h::X_FRAME_OPTIONS, HeaderValue::from_static("SAMEORIGIN"));
     hdr.insert(
         h::REFERRER_POLICY,
         HeaderValue::from_static("strict-origin-when-cross-origin"),
@@ -176,6 +187,130 @@ async fn dispatch(
         );
     }
     res
+}
+
+fn accepts_gzip_encoding(encoding: &str) -> bool {
+    let mut parts = encoding.trim().split(';');
+    if !parts
+        .next()
+        .is_some_and(|name| name.trim().eq_ignore_ascii_case("gzip"))
+    {
+        return false;
+    }
+    !parts.any(|parameter| {
+        let Some((name, value)) = parameter.trim().split_once('=') else {
+            return false;
+        };
+        name.trim().eq_ignore_ascii_case("q")
+            && value
+                .trim()
+                .parse::<f32>()
+                .is_ok_and(|quality| quality <= 0.0)
+    })
+}
+
+async fn compress_response(res: &mut Response) {
+    const MIN_SIZE: u64 = 256;
+    const MAX_SIZE: u64 = 1_048_576;
+
+    if res.status() != StatusCode::OK || res.headers().contains_key(h::CONTENT_ENCODING) {
+        return;
+    }
+    let Some(content_type) = res
+        .headers()
+        .get(h::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+    else {
+        return;
+    };
+    let media_type = content_type.split(';').next().unwrap_or_default().trim();
+    let compressible = media_type.starts_with("text/")
+        || matches!(
+            media_type.to_ascii_lowercase().as_str(),
+            "application/javascript" | "application/json" | "application/xml" | "image/svg+xml"
+        );
+    if !compressible {
+        return;
+    }
+    let Some(size) = res.body().size_hint().exact() else {
+        return;
+    };
+    if !(MIN_SIZE..=MAX_SIZE).contains(&size) {
+        return;
+    }
+    let body = std::mem::replace(res.body_mut(), Body::empty());
+    let Ok(bytes) = to_bytes(body, MAX_SIZE as usize).await else {
+        return;
+    };
+    let mut encoder = GzEncoder::new(Vec::new(), Compression::fast());
+    if encoder.write_all(&bytes).is_err() {
+        *res.body_mut() = Body::from(bytes);
+        return;
+    }
+    let Ok(compressed) = encoder.finish() else {
+        *res.body_mut() = Body::from(bytes);
+        return;
+    };
+    let compressed_len = compressed.len();
+    *res.body_mut() = Body::from(compressed);
+    let headers = res.headers_mut();
+    if let Ok(length) = HeaderValue::from_str(&compressed_len.to_string()) {
+        headers.insert(h::CONTENT_LENGTH, length);
+    }
+    headers.insert(h::CONTENT_ENCODING, HeaderValue::from_static("gzip"));
+    let vary = headers
+        .get_all(h::VARY)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(','))
+        .map(str::trim)
+        .collect::<Vec<_>>();
+    if !vary
+        .iter()
+        .any(|value| value.eq_ignore_ascii_case("accept-encoding"))
+    {
+        let value = if vary.is_empty() {
+            "Accept-Encoding".to_owned()
+        } else {
+            format!("{}, Accept-Encoding", vary.join(", "))
+        };
+        if let Ok(value) = HeaderValue::from_str(&value) {
+            headers.insert(h::VARY, value);
+        }
+    }
+}
+
+#[cfg(test)]
+mod compression_tests {
+    use super::*;
+    use flate2::read::GzDecoder;
+    use std::io::Read;
+
+    #[tokio::test]
+    async fn gzip_compresses_body_and_appends_vary() {
+        let body = "hello compression ".repeat(32);
+        let original = body.clone();
+        let mut response = Response::builder()
+            .status(StatusCode::OK)
+            .header(h::CONTENT_TYPE, "text/plain; charset=utf-8")
+            .header(h::VARY, "Origin")
+            .body(Body::from(body))
+            .expect("valid test response");
+
+        compress_response(&mut response).await;
+
+        assert_eq!(response.headers()[h::CONTENT_ENCODING], "gzip");
+        assert_eq!(response.headers()[h::VARY], "Origin, Accept-Encoding");
+        let compressed = to_bytes(response.into_body(), 1_048_576)
+            .await
+            .expect("compressed body");
+        let mut decoder = GzDecoder::new(compressed.as_ref());
+        let mut decoded = String::new();
+        decoder
+            .read_to_string(&mut decoded)
+            .expect("valid gzip stream");
+        assert_eq!(decoded, original);
+    }
 }
 async fn route(app: &App, peer: SocketAddr, link: Link, req: Request) -> Response {
     let site = app.live.load_full();

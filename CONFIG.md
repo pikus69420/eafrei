@@ -25,6 +25,7 @@ Controls HTTP/HTTPS listeners, static file caching, `.htaccess` rules, reverse p
 |**`cache_bytes`**|Integer|`8388608` (8 MiB)|`0..=67108864` (max 64 MiB)|Total RAM budget allocated for in-memory static file caching.|
 |**`cache_file_bytes`**|Integer|`32768` (32 KiB)|`0..=16777216` (max 16 MiB)|Maximum size of a single file eligible for RAM caching.|
 |**`enable_htaccess`**|Boolean|`true`|`true` / `false`|Enables parsing `deny from` and `redirect` directives from root `.htaccess` (max 1 MiB).|
+|**`enable_compression`**|Boolean|`true`|`true` / `false`|Enables gzip compression for eligible responses between 256 bytes and 1 MiB. Applies immediately on configuration reload.|
 |**`enable_load_balancer`**|Boolean|`false`|`true` / `false`|Forwards unmatched (`404`) requests to backends in `[load_balancer]`. Requires at least one upstream.|
 
 `[load_balancer]`
@@ -78,5 +79,5 @@ Controls the built-in local SMTP inbox daemon.
 
 `eafrei` supports zero-downtime configuration reloads via `POST /admin/reload` or by sending `SIGHUP` to the running process:
 
-- **Applied immediately without downtime:** `static_dir`, `default_page`, `cache_bytes`, `cache_file_bytes`, `enable_htaccess`, `.htaccess` rules, `enable_load_balancer`, `[load_balancer]`, `[security]`, and `[php]`.
+- **Applied immediately without downtime:** `static_dir`, `default_page`, `cache_bytes`, `cache_file_bytes`, `enable_htaccess`, `enable_compression`, `.htaccess` rules, `enable_load_balancer`, `[load_balancer]`, `[security]`, and `[php]`.
 - **Requires a full service restart:** Changes to `web.bind`, `web.port`, `web.tls_port`, `web.tls_cert`, `web.tls_key`, or any setting in `mail.conf`.
