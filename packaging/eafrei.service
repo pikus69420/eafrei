@@ -4,6 +4,8 @@ After=network.target
 
 [Service]
 Type=simple
+RuntimeDirectory=eafrei
+RuntimeDirectoryMode=0750
 ExecStart=/usr/bin/eafrei
 ExecReload=/usr/bin/eafrei reload
 Restart=on-failure

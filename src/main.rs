@@ -246,9 +246,32 @@ async fn shutdown_signal() -> Result<()> {
 }
 
 struct PidFileGuard;
+fn pid_file() -> PathBuf {
+    if let Some(dir) = env::var_os("RUNTIME_DIRECTORY") {
+        return PathBuf::from(dir).join("eafrei.pid");
+    }
+    let run_dir = Path::new("/run");
+    if fs::metadata(run_dir).is_ok_and(|meta| {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = meta.permissions().mode();
+            mode & 0o222 != 0
+        }
+        #[cfg(not(unix))]
+        {
+            true
+        }
+    }) {
+        PathBuf::from("/run/eafrei.pid")
+    } else {
+        PathBuf::from("/tmp/eafrei.pid")
+    }
+}
+
 impl Drop for PidFileGuard {
     fn drop(&mut self) {
-        let _ = fs::remove_file("/tmp/eafrei.pid");
+        let _ = fs::remove_file(pid_file());
     }
 }
 
@@ -366,16 +389,17 @@ async fn serve(path: PathBuf) -> Result<()> {
             };
             #[cfg(unix)]
             on_hup(app.clone())?;
-            if let Ok(meta) = fs::symlink_metadata("/tmp/eafrei.pid") {
+            let pid_path = pid_file();
+            if let Ok(meta) = fs::symlink_metadata(&pid_path) {
                 if meta.file_type().is_symlink() {
-                    let _ = fs::remove_file("/tmp/eafrei.pid");
+                    let _ = fs::remove_file(&pid_path);
                 }
             }
-            let _ = fs::write("/tmp/eafrei.pid", std::process::id().to_string());
+            fs::write(&pid_path, std::process::id().to_string())?;
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt;
-                let _ = fs::set_permissions("/tmp/eafrei.pid", fs::Permissions::from_mode(0o600));
+                let _ = fs::set_permissions(&pid_path, fs::Permissions::from_mode(0o600));
             }
             let _pid_guard = PidFileGuard;
             let mut jobs = JoinSet::<Result<()>>::new();

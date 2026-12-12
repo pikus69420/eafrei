@@ -32,6 +32,8 @@ pub struct Account {
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct StoredMessage {
     pub id: String,
+    #[serde(default)]
+    pub filename: String,
     pub from: String,
     pub to: Vec<String>,
     pub received_at: String,
@@ -149,7 +151,7 @@ impl MailStore {
         }
     }
 
-    pub fn record_message(&mut self, from: &str, to: &[String], data: &[u8]) {
+    pub fn record_message(&mut self, root: &Path, filename: &str, from: &str, to: &[String], data: &[u8]) {
         let now = current_timestamp();
         let hash = blake3::hash(data).to_hex().to_string();
         let body = if data.len() > MAX_DATA {
@@ -159,18 +161,20 @@ impl MailStore {
         };
         let msg = StoredMessage {
             id: hash,
+            filename: filename.to_string(),
             from: from.to_string(),
             to: to.to_vec(),
             received_at: now.clone(),
             data: body,
         };
         let mut matched = false;
+        let mut removed = Vec::new();
         for recipient in to {
             let user = extract_username(recipient);
             if let Some(acc) = self.accounts.iter_mut().find(|a| a.name.eq_ignore_ascii_case(&user)) {
                 acc.messages.push(msg.clone());
                 if acc.messages.len() > MAX_MESSAGES {
-                    acc.messages.remove(0);
+                    removed.push(acc.messages.remove(0).filename);
                 }
                 matched = true;
             }
@@ -184,7 +188,7 @@ impl MailStore {
             if let Some(acc) = self.accounts.iter_mut().find(|a| a.name.eq_ignore_ascii_case(&default_name)) {
                 acc.messages.push(msg);
                 if acc.messages.len() > MAX_MESSAGES {
-                    acc.messages.remove(0);
+                    removed.push(acc.messages.remove(0).filename);
                 }
             } else {
                 self.accounts.push(Account {
@@ -194,6 +198,14 @@ impl MailStore {
                     created_at: now,
                     messages: vec![msg],
                 });
+            }
+        }
+        for name in removed {
+            if !name.is_empty() {
+                let _ = match std::fs::remove_file(root.join(name)) {
+                    Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+                    result => result,
+                };
             }
         }
     }
@@ -249,14 +261,15 @@ async fn persist(
             .and_then(|n| n.to_str())
             .and_then(|n| n.strip_prefix(".incoming-"))
             .ok_or_else(|| io::Error::other("invalid spool name"))?;
-        let dest = dir.join(format!("{name}.eml"));
+        let filename = format!("{name}.eml");
+        let dest = dir.join(&filename);
         tmp.persist_noclobber(dest).map_err(|e| e.error)?;
         #[cfg(unix)]
         std::fs::File::open(&*dir)?.sync_all()?;
 
         let _guard = STORE_LOCK.lock().unwrap_or_else(|p| p.into_inner());
         let mut store = MailStore::load_from_dir(&dir);
-        store.record_message(&from, &to, &data);
+        store.record_message(&dir, &filename, &from, &to, &data);
         let _ = store.save_to_dir(&dir);
 
         Ok(())
@@ -405,4 +418,27 @@ pub async fn serve(
     }
     tasks.shutdown().await;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pruned_messages_are_removed_from_disk() {
+        let dir = tempfile::tempdir().expect("temporary directory");
+        let mut store = MailStore::default();
+        store.add_or_update("inbox", "password", false);
+
+        for index in 0..=MAX_MESSAGES {
+            let filename = format!("message-{index}.eml");
+            std::fs::write(dir.path().join(&filename), b"message").expect("write message");
+            store.record_message(dir.path(), &filename, "sender", &["inbox".into()], b"message");
+        }
+
+        assert!(!dir.path().join("message-0.eml").exists());
+        assert!(dir.path().join("message-1.eml").exists());
+        assert!(dir.path().join(format!("message-{MAX_MESSAGES}.eml")).exists());
+        assert_eq!(store.accounts[0].messages.len(), MAX_MESSAGES);
+    }
 }
