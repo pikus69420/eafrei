@@ -343,11 +343,11 @@ fn main() -> Result<()> {
                 std::process::exit(1);
             }
         }
-        Action::Reload(path) => {
-            let dir = config::Config::config_dir(&path);
-            let is_pl = config::get_lang(&dir) == "pl";
+        Action::Reload(_path) => {
             #[cfg(unix)]
             {
+                let dir = config::Config::config_dir(&_path);
+                let is_pl = config::get_lang(&dir) == "pl";
                 match config::find_server_pid() {
                     Some(pid) => {
                         config::send_hup(pid)?;
@@ -435,11 +435,12 @@ async fn serve(path: PathBuf) -> Result<()> {
                 fs::write(&path, &pid_contents)?;
                 path
             } else {
+                let fallback_pid = env::temp_dir().join("eafrei.pid");
                 prepare_pid_path(Path::new("/run/eafrei.pid"));
-                prepare_pid_path(Path::new("/tmp/eafrei.pid"));
+                prepare_pid_path(&fallback_pid);
                 write_pid_file(
                     Path::new("/run/eafrei.pid"),
-                    Path::new("/tmp/eafrei.pid"),
+                    &fallback_pid,
                     &pid_contents,
                 )?
             };
