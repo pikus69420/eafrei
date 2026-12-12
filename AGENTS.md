@@ -1,7 +1,7 @@
 # Rules for AI agents used to contribute to eafrei
 
 1. Follow CONTRIBUTING.md file from the repo.
-2. Comments in the code should be short and easy to understand
+2. Comments in the code are allowed.
 3. You MUST NOT USE CODE BASED ON THESE LICENSES: MPL 2.0, GPL, AGPL, LGPL.
 4. Check if somebody is already doing what you want to do.
 5. Ask the user before:
